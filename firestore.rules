@@ -1,0 +1,174 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBucketName(name) {
+      return name is string &&
+        name.size() >= 3 &&
+        name.size() <= 63 &&
+        name.matches('^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$');
+    }
+
+    function isSharedWorkspace(data) {
+      return data.workspaceId is string && data.workspaceId == 'shared-campus';
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBucket(data, bucketId) {
+      return data.keys().hasAll(['name', 'description', 'workspaceId', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'description', 'workspaceId', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isValidBucketName(data.name) &&
+        data.name == bucketId &&
+        data.description is string && data.description.size() <= 200 &&
+        isSharedWorkspace(data) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBucketUpdate(data, bucketId) {
+      return data.keys().hasAll(['name', 'description', 'workspaceId', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'description', 'workspaceId', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isValidBucketName(data.name) &&
+        data.name == bucketId &&
+        data.description is string && data.description.size() <= 200 &&
+        isSharedWorkspace(data) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFolder(data) {
+      return data.keys().hasAll(['bucketName', 'name', 'parentPath', 'fullPath', 'workspaceId', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['bucketName', 'name', 'parentPath', 'fullPath', 'workspaceId', 'ownerId', 'createdAt']) &&
+        isValidBucketName(data.bucketName) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.parentPath is string && data.parentPath.size() <= 300 &&
+        data.fullPath is string && data.fullPath.size() >= 1 && data.fullPath.size() <= 300 &&
+        isSharedWorkspace(data) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStoredFile(data) {
+      return data.keys().hasAll(['bucketName', 'folderPath', 'fileName', 'fileType', 'fileSize', 'sampleContent', 'fileDataUrl', 'uploadedBy', 'workspaceId', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['bucketName', 'folderPath', 'fileName', 'fileType', 'fileSize', 'sampleContent', 'fileDataUrl', 'uploadedBy', 'workspaceId', 'ownerId', 'createdAt']) &&
+        isValidBucketName(data.bucketName) &&
+        data.folderPath is string && data.folderPath.size() <= 300 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+        data.fileType in ['PDF', 'DOCX', 'XLSX', 'JPG'] &&
+        data.fileSize is number && data.fileSize >= 0 &&
+        data.sampleContent is string && data.sampleContent.size() <= 4000 &&
+        data.fileDataUrl is string && data.fileDataUrl.size() <= 900000 &&
+        data.uploadedBy is string && data.uploadedBy.size() <= 120 &&
+        isSharedWorkspace(data) &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Match Rules — Private User Profiles
+    match /users/{userId} {
+      allow get: if isOwner(userId) && existing().uid == request.auth.uid;
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Match Rules — Shared Campus Cloud Workspace (same buckets/folders/files across accounts)
+    match /buckets/{bucketId} {
+      allow get: if isSignedIn() && isValidId(bucketId) && isSharedWorkspace(existing());
+      allow list: if isSignedIn() && isSharedWorkspace(existing());
+      allow create: if isSignedIn() &&
+        isValidId(bucketId) &&
+        isValidBucket(incoming(), bucketId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(bucketId) &&
+        isValidBucketUpdate(incoming(), bucketId) &&
+        isSharedWorkspace(existing()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().name == existing().name &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['description', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(bucketId) && isSharedWorkspace(existing());
+    }
+
+    match /folders/{folderId} {
+      allow get: if isSignedIn() && isValidId(folderId) && isSharedWorkspace(existing());
+      allow list: if isSignedIn() && isSharedWorkspace(existing());
+      allow create: if isSignedIn() &&
+        isValidId(folderId) &&
+        isValidFolder(incoming()) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/buckets/$(incoming().bucketName));
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(folderId) && isSharedWorkspace(existing());
+    }
+
+    match /files/{fileId} {
+      allow get: if isSignedIn() && isValidId(fileId) && isSharedWorkspace(existing());
+      allow list: if isSignedIn() && isSharedWorkspace(existing());
+      allow create: if isSignedIn() &&
+        isValidId(fileId) &&
+        isValidStoredFile(incoming()) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/buckets/$(incoming().bucketName));
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(fileId) && isSharedWorkspace(existing());
+    }
+  }
+}

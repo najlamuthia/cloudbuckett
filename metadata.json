@@ -1,0 +1,6 @@
+{
+  "name": "Bucket Storage",
+  "description": "Aplikasi web manajemen penyimpanan dokumen institusi pendidikan berbasis cloud (Bucket Storage).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
